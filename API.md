@@ -173,6 +173,23 @@ class Message extends Table<Message> {
 await Message.where({ chat_id: "01J..." }); // QueryCommand sobre chat_id_index
 ```
 
+`@Index("<propiedad>")` declara además la sort key del GSI. Las condiciones sobre ella (`=`, `<`, `<=`, `>`, `>=`, `$between`, `$beginsWith`) van en `KeyConditionExpression`, de modo que la consulta lee solo el rango pedido y el `limit` viaja en la propia Query; un `order` por esa propiedad usa `ScanIndexForward`. DynamoDB admite una sola condición sobre la sort key: para un rango cerrado se usa `$between`. Lo mismo aplica a la sort key de la tabla (`@IndexSort`) cuando la consulta va por la clave primaria.
+
+```typescript
+class Event extends Table<Event> {
+  @PrimaryKey()
+  id!: string;
+
+  @Index("created_at")
+  source!: string; // GSI source_index: HASH source, RANGE created_at
+
+  created_at!: string;
+}
+
+// Una Query sobre source_index con la fecha en la clave: lee como máximo 10 ítems
+await Event.where({ source: "web", created_at: { $gte: since } }, { limit: 10 });
+```
+
 #### @IndexSort()
 
 Marca una propiedad como clave de ordenamiento (sort key).
@@ -1202,6 +1219,8 @@ const results = await User.where({
 | `>=` | `$gte` | Mayor o igual que |
 | `in` | `$in` | Incluido en array (sobre la PK o un campo `@Index` ejecuta una Query por valor; en el resto, Scan) |
 | `contains` | `$contains`, `include`, `$include` | Contiene substring |
+| `between` | `$between` | Entre dos límites inclusivos: `[desde, hasta]` |
+| `begins_with` | `$beginsWith` | Empieza por el prefijo |
 
 #### Ejemplos de operadores
 

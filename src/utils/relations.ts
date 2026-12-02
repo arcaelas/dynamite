@@ -108,7 +108,7 @@ const batchLoadHasMany = async (
     : undefined;
 
   const related = await RelatedModel.where(filters, {
-    attributes: options.attributes as any,
+    attributes: options.attributes && [...new Set([...options.attributes, relation.foreignKey])] as any,
     order: options.order?.toUpperCase() as 'ASC' | 'DESC',
     limit: per_group,
     offset: undefined,
@@ -147,9 +147,10 @@ const batchLoadBelongsTo = async (
   const RelatedModel = relation.model();
 
   // Query con opciones aplicadas
+  // La clave de unión viaja siempre en la proyección: sin ella el padre no se puede asignar
   const related = await RelatedModel.where(
     { [relation.foreignKey]: { $in: local_keys } },
-    { attributes: options.attributes as any }
+    { attributes: options.attributes && [...new Set([...options.attributes, relation.foreignKey])] as any }
   );
 
   const result = new Map<string, any>();
@@ -200,7 +201,7 @@ const batchLoadManyToMany = async (
   };
 
   const related_items = await RelatedModel.where(filters, {
-    attributes: options.attributes as any,
+    attributes: options.attributes && [...new Set([...options.attributes, relation.relatedPK])] as any,
     order: options.order?.toUpperCase() as 'ASC' | 'DESC',
   });
 

@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.5.0] - 2026-12-02
+
+### Added
+
+- **Sort key on a GSI**: `@Index("<property>")` declares the sort key of the GSI and `sync()` creates the index with it. When a query goes through an index with a sort key (that GSI, or the table's `@IndexSort` when querying by primary key), conditions on the sort key go to `KeyConditionExpression` instead of `FilterExpression`, `limit` travels in the Query, and an `order` by that key uses `ScanIndexForward`. Until now those conditions were sent as a filter, which DynamoDB rejects for key attributes.
+- **`$between` and `$beginsWith` operators** (`between`, `begins_with`): usable on any attribute; on a sort key they are resolved in the key. A second condition on the same sort key throws an error pointing to `$between`, since DynamoDB accepts only one.
+
+### Fixed
+
+- **Projection on primary key reads**: `where()` by primary key (`GetItem` or `BatchGetItem`) with `attributes` sent unused names in `ExpressionAttributeNames` and DynamoDB rejected the request. The projection now carries only its own names plus the key.
+- **Relations with `attributes`**: `include` with `attributes` now always projects the join key, so `BelongsTo`, `HasMany` and `ManyToMany` can attach the loaded records.
+
 ## [3.4.0] - 2026-09-08
 
 ### Added

@@ -5,6 +5,18 @@ Alle wichtigen Änderungen an diesem Projekt werden in dieser Datei dokumentiert
 Das Format basiert auf [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 und dieses Projekt hält sich an [Semantische Versionierung](https://semver.org/spec/v2.0.0.html).
 
+## [3.5.0] - 2026-12-02
+
+### Hinzugefügt
+
+- **Sort Key auf einem GSI**: `@Index("<Eigenschaft>")` deklariert den Sort Key des GSI, und `sync()` legt den Index damit an. Läuft eine Abfrage über einen Index mit Sort Key (dieser GSI oder der `@IndexSort` der Tabelle bei Abfragen über den Primärschlüssel), landen Bedingungen auf dem Sort Key in der `KeyConditionExpression` statt in der `FilterExpression`, `limit` wird in der Query mitgesendet, und ein `order` nach diesem Schlüssel nutzt `ScanIndexForward`. Bisher wurden diese Bedingungen als Filter gesendet, den DynamoDB für Schlüsselattribute ablehnt.
+- **Operatoren `$between` und `$beginsWith`** (`between`, `begins_with`): auf jedem Attribut nutzbar; auf einem Sort Key werden sie im Schlüssel aufgelöst. Eine zweite Bedingung auf demselben Sort Key wirft einen Fehler mit Verweis auf `$between`, da DynamoDB nur eine akzeptiert.
+
+### Behoben
+
+- **Projektion bei Lesezugriffen über den Primärschlüssel**: `where()` über den Primärschlüssel (`GetItem` oder `BatchGetItem`) mit `attributes` sendete ungenutzte Namen in `ExpressionAttributeNames`, und DynamoDB lehnte die Anfrage ab. Die Projektion enthält jetzt nur ihre eigenen Namen und den Schlüssel.
+- **Relationen mit `attributes`**: `include` mit `attributes` projiziert immer den Verknüpfungsschlüssel, sodass `BelongsTo`, `HasMany` und `ManyToMany` die geladenen Datensätze zuordnen können.
+
 ## [3.4.0] - 2026-09-08
 
 ### Hinzugefügt

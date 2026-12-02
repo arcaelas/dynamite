@@ -369,8 +369,12 @@ await User.where({ age: { $gte: 18, $lte: 65 } });
 | `>=` | `$gte` | Größer oder gleich |
 | `in` | `$in` | Im Array enthalten |
 | `include` | `$include`, `contains`, `$contains` | Enthält den Teilstring oder das Element |
+| `between` | `$between` | Zwischen zwei inklusiven Grenzen: `[von, bis]` |
+| `begins_with` | `$beginsWith` | Beginnt mit dem Präfix |
 
 Eine unbekannte Spalte wirft `Unknown column '<feld>' in <tabelle>`. Ein leeres Array bei `in` wirft `Operator 'in' requires a non-empty array.`
+
+Läuft die Abfrage über einen Index mit Sort Key (ein GSI, deklariert mit `@Index("<Eigenschaft>")`, oder der `@IndexSort` der Tabelle bei Abfragen über den Primärschlüssel), landen die Bedingungen auf diesem Sort Key (`=`, `<`, `<=`, `>`, `>=`, `between`, `begins_with`) in der `KeyConditionExpression`, und `limit` wird in der Query mitgesendet. DynamoDB akzeptiert nur eine Bedingung auf dem Sort Key: für einen geschlossenen Bereich `$between` verwenden.
 
 ### Optionen
 

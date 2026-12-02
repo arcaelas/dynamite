@@ -55,7 +55,7 @@ class User extends Table<User> {
 
 **Key Decorators:**
 - `@PrimaryKey()` - Defines the primary key
-- `@Index()` - Defines partition key (GSI)
+- `@Index(sortKey?)` - Defines partition key (GSI) and, optionally, its sort key
 - `@IndexSort()` - Defines the sort key of the table
 
 **Data Decorators:**
@@ -190,7 +190,7 @@ The `@Index` decorator marks a property as **Partition Key**. It is fundamental 
 ### Syntax
 
 ```typescript
-@Index(): PropertyDecorator
+@Index(sortKey?: string): PropertyDecorator
 ```
 
 ### Simple Index
@@ -234,6 +234,24 @@ const tech_articles = await Article.where({ category: "technology" });
 
 // Queries by author
 const author_articles = await Article.where({ author_id: "author-123" });
+```
+
+### GSI with Sort Key
+
+The optional argument names the property that is the GSI sort key. Conditions on it go to `KeyConditionExpression`, so the Query reads only the requested range and `limit` is sent with it.
+
+```typescript
+class Event extends Table<Event> {
+  @PrimaryKey()
+  declare id: CreationOptional<string>;
+
+  @Index("created_at")
+  declare source: string; // GSI source_index: HASH source, RANGE created_at
+
+  declare created_at: string;
+}
+
+const recent = await Event.where({ source: "web", created_at: { $gte: since } }, { limit: 10 });
 ```
 
 ### Decorator Validations

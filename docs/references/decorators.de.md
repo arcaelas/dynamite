@@ -45,7 +45,7 @@ class User extends Table<User> {
 
 **Schlüssel-Decorators:**
 - `@PrimaryKey()` - Definiert den Primärschlüssel
-- `@Index()` - Definiert Partition Key (GSI)
+- `@Index(sortKey?)` - Definiert Partition Key (GSI) und optional dessen Sort Key
 - `@IndexSort()` - Definiert den Sort Key der Tabelle
 
 **Daten-Decorators:**
