@@ -8,11 +8,12 @@ import { decorator, SCHEMA } from "../core/decorator";
 import { ulid } from "../utils/ulid";
 
 /**
- * @description Marks a property as Partition Key for a GSI
- * @description Marca una propiedad como Partition Key de un GSI
+ * @description Marks a property as Partition Key for a GSI named `<field>_index`. The optional argument names the property that is the GSI Sort Key; conditions on it are resolved in KeyConditionExpression.
+ * @description Marca una propiedad como Partition Key de un GSI llamado `<campo>_index`. El argumento opcional nombra la propiedad que es Sort Key del GSI; las condiciones sobre ella se resuelven en KeyConditionExpression.
  */
-export const Index = decorator((_schema, col) => {
+export const Index = decorator((_schema, col, params) => {
   col.store.index = true;
+  if (params[0]) col.store.rangeKey = String(params[0]);
 });
 
 /**

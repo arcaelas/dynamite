@@ -1,7 +1,8 @@
 import {
   Dynamite, Table, PrimaryKey, Default, NotNull, Index, CreatedAt, UpdatedAt,
-  Set as SetDecorator, CreationOptional, NonAttribute, Name, ManyToMany,
+  Set as SetDecorator, CreationOptional, NonAttribute, Name, ManyToMany, BelongsTo,
 } from "../index";
+import { DescribeTableCommand } from "@aws-sdk/client-dynamodb";
 import { requireClient } from "../core/client";
 
 @Name('test_cost_notes')
@@ -36,6 +37,24 @@ class Label extends Table<Label> {
   declare notes: NonAttribute<Note[]>;
 }
 
+@Name('test_cost_events')
+class Event extends Table<Event> {
+  @PrimaryKey()
+  declare id: CreationOptional<string>;
+  @Index('stamp') declare source: string;
+  @NotNull() declare stamp: string;
+  @Default('') declare kind: CreationOptional<string>;
+}
+
+@Name('test_cost_remarks')
+class Remark extends Table<Remark> {
+  @PrimaryKey()
+  declare id: CreationOptional<string>;
+  @NotNull() declare note_id: string;
+  @BelongsTo(() => Note, 'id', 'note_id')
+  declare note: NonAttribute<Note>;
+}
+
 let passed = 0;
 let failed = 0;
 function assert(label: string, condition: boolean, detail?: string) {
@@ -68,7 +87,7 @@ export default async function costs() {
   console.log('\n=== COSTS ===\n');
 
   const dynamite = new Dynamite({
-    tables: [Note, Label, Versioned],
+    tables: [Note, Label, Versioned, Event, Remark],
     region: 'local',
     endpoint: 'http://localhost:8000',
     credentials: { accessKeyId: 'local', secretAccessKey: 'local' },
@@ -221,6 +240,71 @@ export default async function costs() {
   assert('detach: sin Scan sobre el pivote', probe.count('ScanCommand') === 0, probe.names());
   const detached = await Note.where({ id: note.id }, { include: { labels: true } });
   assert('detach: la relación desapareció', detached[0]?.labels?.length === 0);
+
+  // -- Sort key de un GSI --
+  console.log('\n-- Sort key de un GSI --');
+
+  const described = await requireClient().send(new DescribeTableCommand({ TableName: 'test_cost_events' }));
+  const source_index = described.Table?.GlobalSecondaryIndexes?.find(gsi => gsi.IndexName === 'source_index');
+  assert('sync: el GSI lleva la sort key declarada', source_index?.KeySchema?.some(key => key.AttributeName === 'stamp' && key.KeyType === 'RANGE') === true, JSON.stringify(source_index?.KeySchema));
+
+  const stamp = (hour: number) => `2026-01-01T${String(hour).padStart(2, '0')}:00:00.000Z`;
+  await Event.createMany([
+    ...Array.from({ length: 12 }, (_unused, hour) => ({ source: 'web', stamp: stamp(hour), kind: hour % 2 ? 'close' : 'open' })),
+    ...Array.from({ length: 3 }, (_unused, hour) => ({ source: 'app', stamp: stamp(hour), kind: 'open' })),
+  ]);
+  const last_query = () => probe.sent.filter(entry => entry.name === 'QueryCommand').at(-1)?.input ?? {};
+
+  probe.reset();
+  const recent = await Event.where({ source: 'web', stamp: { $gte: stamp(6) } }, { limit: 3 });
+  assert('$gte sobre la sort key: una Query sobre el GSI', probe.sent.length === 1 && last_query().IndexName === 'source_index', probe.names());
+  assert('$gte sobre la sort key: va en KeyConditionExpression', /AND .*>=/.test(last_query().KeyConditionExpression ?? '') && !last_query().FilterExpression, JSON.stringify(last_query()));
+  assert('$gte sobre la sort key: el limit viaja en la consulta', last_query().Limit === 3, String(last_query().Limit));
+  assert('$gte sobre la sort key: devuelve 3 del rango', recent.length === 3 && recent.every(event => event.stamp >= stamp(6) && event.source === 'web'));
+
+  probe.reset();
+  const window = await Event.where({ source: 'web', stamp: { $between: [stamp(2), stamp(4)] } });
+  assert('$between sobre la sort key: BETWEEN en la clave', /BETWEEN/.test(last_query().KeyConditionExpression ?? '') && !last_query().FilterExpression, JSON.stringify(last_query()));
+  assert('$between sobre la sort key: devuelve los 3 del rango', window.length === 3);
+
+  probe.reset();
+  const prefixed = await Event.where({ source: 'web', stamp: { $beginsWith: '2026-01-01T1' } });
+  assert('$beginsWith sobre la sort key: begins_with en la clave', /begins_with/.test(last_query().KeyConditionExpression ?? '') && !last_query().FilterExpression, JSON.stringify(last_query()));
+  assert('$beginsWith sobre la sort key: devuelve las horas 10 y 11', prefixed.length === 2);
+
+  probe.reset();
+  const early_open = await Event.where({ source: 'web', stamp: { $lt: stamp(3) }, kind: 'open' });
+  assert('$lt con otro filtro: la sort key en la clave y el resto en el filtro', /</.test(last_query().KeyConditionExpression ?? '') && !/stamp/.test(JSON.stringify(last_query().FilterExpression ?? '')) && !!last_query().FilterExpression, JSON.stringify(last_query()));
+  assert('$lt con otro filtro: devuelve 2', early_open.length === 2);
+
+  probe.reset();
+  const latest = await Event.where({ source: 'web' }, { order: { stamp: 'DESC' } as any, limit: 2 });
+  assert('orden por la sort key del GSI: ScanIndexForward y Limit', last_query().ScanIndexForward === false && last_query().Limit === 2 && probe.sent.length === 1, JSON.stringify(last_query()));
+  assert('orden por la sort key del GSI: los 2 más recientes', latest.map(event => event.stamp).join() === [stamp(11), stamp(10)].join());
+
+  const twice = await Event.where({ source: 'web', stamp: { $gte: stamp(1), $lte: stamp(3) } }).then(() => '', (error: Error) => error.message);
+  assert('dos condiciones sobre la sort key: error que pide $between', /\$between/.test(twice), twice);
+
+  probe.reset();
+  const scanned = await Note.where({ title: { $beginsWith: 'note_01' } });
+  assert('$beginsWith fuera de la clave: va en el filtro', /begins_with/.test(probe.sent[0]?.input?.FilterExpression ?? ''), probe.names());
+  assert('$beginsWith fuera de la clave: devuelve note_010..note_019', scanned.length === 10);
+
+  const by_key = await Note.where({ id: seeded[5].id, weight: { $between: [0, 10] } } as any);
+  assert('$between evaluado sobre un GetItem', by_key.length === 1);
+
+  // -- Proyección por clave primaria --
+  console.log('\n-- Proyección por clave primaria --');
+
+  const projected_one = await Note.where({ id: seeded[0].id }, { attributes: ['title'] }).then(rows => rows, (error: Error) => error);
+  assert('attributes con GetItem: no envía nombres sin usar', Array.isArray(projected_one) && projected_one.length === 1 && projected_one[0].title === seeded[0].title, String((projected_one as Error).message ?? ''));
+
+  const projected_many = await Note.where({ id: { $in: seeded.slice(0, 3).map(note => note.id) } as any }, { attributes: ['title'] }).then(rows => rows, (error: Error) => error);
+  assert('attributes con BatchGetItem: no envía nombres sin usar', Array.isArray(projected_many) && projected_many.length === 3, String((projected_many as Error).message ?? ''));
+
+  const remark = await Remark.create({ note_id: seeded[0].id });
+  const with_note = await Remark.where({ id: remark.id }, { include: { note: { attributes: ['title'] } } } as any).then(rows => rows, (error: Error) => error);
+  assert('include BelongsTo con attributes: carga el padre', Array.isArray(with_note) && (with_note[0] as any)?.note?.title === seeded[0].title, String((with_note as Error).message ?? JSON.stringify(with_note)));
 
   probe.restore();
 

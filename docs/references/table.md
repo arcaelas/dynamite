@@ -369,8 +369,12 @@ await User.where({ age: { $gte: 18, $lte: 65 } });
 | `>=` | `$gte` | Greater than or equal |
 | `in` | `$in` | Contained in the array |
 | `include` | `$include`, `contains`, `$contains` | Contains the substring or element |
+| `between` | `$between` | Between two inclusive bounds: `[low, high]` |
+| `begins_with` | `$beginsWith` | Starts with the prefix |
 
 An unknown column throws `Unknown column '<field>' in <table>`. An empty array on `in` throws `Operator 'in' requires a non-empty array.`
+
+When the query goes through an index with a sort key (a GSI declared with `@Index("<property>")`, or the table's `@IndexSort` when querying by primary key), the conditions on that sort key (`=`, `<`, `<=`, `>`, `>=`, `between`, `begins_with`) go to `KeyConditionExpression` and `limit` travels in the Query. DynamoDB accepts a single condition on the sort key: use `$between` for a closed range.
 
 ### Options
 

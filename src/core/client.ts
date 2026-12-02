@@ -93,7 +93,7 @@ export class Dynamite {
     if (this.synced) return;
 
     // Phase 1: Collect requirements
-    const tables = new Map<string, { pk: string; sk: string | null; gsis: Set<string> }>();
+    const tables = new Map<string, { pk: string; sk: string | null; gsis: Set<string>; ranges: Map<string, string> }>();
     const pivots = new Map<string, { foreignKey: string; relatedKey: string }>();
 
     for (const table_class of this.tables) {
@@ -106,7 +106,10 @@ export class Dynamite {
 
       const sk = cols.find(c => c.store.indexSort) ?? null;
       const indexed = cols.filter(c => c.store.index && !c.store.primaryKey && c.name !== pk.name).map(c => c.name);
-      tables.set(schema.name, { pk: pk.name, sk: sk?.name ?? null, gsis: new Set(indexed) });
+      const ranges = new Map(
+        cols.filter(c => c.store.index && c.store.rangeKey).map(c => [c.name, schema.columns[c.store.rangeKey!]?.name || c.store.rangeKey!] as [string, string])
+      );
+      tables.set(schema.name, { pk: pk.name, sk: sk?.name ?? null, gsis: new Set(indexed), ranges });
     }
 
     for (const table_class of this.tables) {
@@ -167,6 +170,7 @@ export class Dynamite {
       const attrs = new Map<string, 'S'>([[entry.pk, 'S']]);
       if (entry.sk) attrs.set(entry.sk, 'S');
       for (const gsi_field of entry.gsis) attrs.set(gsi_field, 'S');
+      for (const range_field of entry.ranges.values()) attrs.set(range_field, 'S');
 
       const key_schema: { AttributeName: string; KeyType: 'HASH' | 'RANGE' }[] = [
         { AttributeName: entry.pk, KeyType: 'HASH' },
@@ -175,7 +179,10 @@ export class Dynamite {
 
       const gsi_defs = [...entry.gsis].map(field => ({
         IndexName: `${field}_index`,
-        KeySchema: [{ AttributeName: field, KeyType: 'HASH' as const }],
+        KeySchema: [
+          { AttributeName: field, KeyType: 'HASH' as const },
+          ...(entry.ranges.has(field) ? [{ AttributeName: entry.ranges.get(field)!, KeyType: 'RANGE' as const }] : []),
+        ],
         Projection: { ProjectionType: 'ALL' as const },
       }));
 
@@ -242,15 +249,22 @@ export class Dynamite {
       for (const [table_name, fields] of pending_gsis) {
         const field = fields.shift()!;
         if (fields.length === 0) pending_gsis.delete(table_name);
+        const range = tables.get(table_name)?.ranges.get(field);
 
         round.push(
           this.client.send(new UpdateTableCommand({
             TableName: table_name,
-            AttributeDefinitions: [{ AttributeName: field, AttributeType: 'S' }],
+            AttributeDefinitions: [
+              { AttributeName: field, AttributeType: 'S' },
+              ...(range ? [{ AttributeName: range, AttributeType: 'S' as const }] : []),
+            ],
             GlobalSecondaryIndexUpdates: [{
               Create: {
                 IndexName: `${field}_index`,
-                KeySchema: [{ AttributeName: field, KeyType: 'HASH' }],
+                KeySchema: [
+                  { AttributeName: field, KeyType: 'HASH' },
+                  ...(range ? [{ AttributeName: range, KeyType: 'RANGE' as const }] : []),
+                ],
                 Projection: { ProjectionType: 'ALL' },
               },
             }],

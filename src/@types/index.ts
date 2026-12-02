@@ -154,7 +154,11 @@ export type QueryOperator =
   | "in"
   | "$in"
   | "include"
-  | "$include";
+  | "$include"
+  | "between"
+  | "$between"
+  | "begins_with"
+  | "$beginsWith";
 
 // ============================================================================
 // 5. QUERY OPTIONS CONSOLIDADO

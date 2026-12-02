@@ -299,6 +299,10 @@ type QueryOperator =
   | "$include" // Contains (alias)
   | "contains" // Contains (alias for include)
   | "$contains" // Contains (alias)
+  | "between"     // Between two inclusive bounds: [low, high]
+  | "$between"    // Between (alias)
+  | "begins_with" // Starts with the prefix
+  | "$beginsWith" // Starts with (alias)
 ```
 
 **Usage:**

@@ -32,8 +32,12 @@ const OP_MAP: Record<string, string> = {
   $eq: '=', $ne: '<>', $lt: '<', $lte: '<=', $gt: '>', $gte: '>=',
   $in: 'in', $include: 'include', $contains: 'include',
   $exists: 'attribute_exists', $notExists: 'attribute_not_exists',
+  between: 'between', $between: 'between', begins_with: 'begins_with', $beginsWith: 'begins_with',
 };
 const OPERATORS = new Set(Object.keys(OP_MAP));
+
+/** Operadores que DynamoDB acepta sobre la sort key en KeyConditionExpression */
+const RANGE_OPS = new Set(['=', '<', '<=', '>', '>=', 'between', 'begins_with']);
 
 /** Segmentos de un Scan que va a leer la tabla completa */
 const SCAN_SEGMENTS = 4;
@@ -63,6 +67,8 @@ const matches = (item: Record<string, any>, filters: Record<string, Record<strin
           : false;
       }
       if (value === undefined || value === null) return false;
+      if (op === 'between') return Array.isArray(expected) && value >= expected[0] && value <= expected[1];
+      if (op === 'begins_with') return typeof value === 'string' && value.startsWith(String(expected));
       return op === '=' ? value === expected
         : op === '<>' ? value !== expected
         : op === '<' ? value < (expected as any)
@@ -82,7 +88,12 @@ const chunked = <V>(list: V[], size: number): V[][] =>
 type WhereFilters<M> = {
   [K in keyof InferAttributes<M>]?:
   | InferAttributes<M>[K]
-  | ({ [N in Exclude<QueryOperator, "in" | "$in">]?: InferAttributes<M>[K] } & { in?: InferAttributes<M>[K][]; $in?: InferAttributes<M>[K][] });
+  | ({ [N in Exclude<QueryOperator, "in" | "$in" | "between" | "$between">]?: InferAttributes<M>[K] } & {
+      in?: InferAttributes<M>[K][];
+      $in?: InferAttributes<M>[K][];
+      between?: [InferAttributes<M>[K], InferAttributes<M>[K]];
+      $between?: [InferAttributes<M>[K], InferAttributes<M>[K]];
+    });
 };
 
 /**
@@ -1185,9 +1196,18 @@ export default class Table<T = any> {
       }
     }
 
+    // La sort key del índice que resuelve la consulta (la del GSI elegido o la de la tabla)
+    // solo admite sus condiciones en KeyConditionExpression: ahí también acota la lectura y el limit
+    const [sort_prop, sort_key] = Object.entries(schema.columns).find(([, c]) => c.store.indexSort && !c.store.primaryKey) ?? [];
+    const range_prop = query_index
+      ? schema.columns[query_field!]?.store.rangeKey
+      : query_field === schema.primary_key ? sort_prop : undefined;
+    const range_name = range_prop ? schema.columns[range_prop]?.name || range_prop : undefined;
+    let range_bound = false;
+
     // -- Construir expressions --
-    // El campo elegido para Query va a KeyConditionExpression
-    // TODO el resto (incluyendo soft delete, otros filtros) va a FilterExpression (server-side)
+    // El campo elegido para Query y su sort key van a KeyConditionExpression;
+    // el resto (incluyendo soft delete, otros filtros) va a FilterExpression (server-side)
     const key_expressions: string[] = [];
     const filter_expressions: string[] = [];
     const attr_names: Record<string, string> = {};
@@ -1225,12 +1245,26 @@ export default class Table<T = any> {
         } else if (op === 'include') {
           attr_values[vk] = op_val;
           filter_expressions.push(`contains(${nk}, ${vk})`);
-        } else if (is_query_key) {
-          attr_values[vk] = op_val;
-          key_expressions.push(`${nk} ${op} ${vk}`);
         } else {
-          attr_values[vk] = op_val;
-          filter_expressions.push(`${nk} ${op} ${vk}`);
+          let condition = `${nk} ${op} ${vk}`;
+          if (op === 'between') {
+            if (!Array.isArray(op_val) || op_val.length !== 2) throw new Error(`Operator 'between' requires [low, high].`);
+            attr_values[`${vk}_0`] = op_val[0];
+            attr_values[`${vk}_1`] = op_val[1];
+            condition = `${nk} BETWEEN ${vk}_0 AND ${vk}_1`;
+          } else {
+            attr_values[vk] = op_val;
+            if (op === 'begins_with') condition = `begins_with(${nk}, ${vk})`;
+          }
+          if (is_query_key) {
+            key_expressions.push(condition);
+          } else if (field === range_prop && RANGE_OPS.has(op)) {
+            if (range_bound) throw new Error(`Only one condition on sort key '${range_name}' fits the key; use $between for a range.`);
+            range_bound = true;
+            key_expressions.push(condition);
+          } else {
+            filter_expressions.push(condition);
+          }
         }
         idx++;
       }
@@ -1280,11 +1314,10 @@ export default class Table<T = any> {
       }
     }
 
-    // Una Query sobre la tabla base ordenada por su sort key ya viene ordenada de DynamoDB:
+    // Una Query ordenada por la sort key de su índice ya viene ordenada de DynamoDB:
     // ScanIndexForward evita traer todo a memoria solo para ordenarlo
-    const sort_key = Object.values(schema.columns).find(c => c.store.indexSort && !c.store.primaryKey);
     let scan_forward: boolean | undefined = undefined;
-    if (sort_field && sort_key && use_query && !query_index && schema.columns[sort_field]?.name === sort_key.name) {
+    if (sort_field && range_name && use_query && schema.columns[sort_field]?.name === range_name) {
       scan_forward = sort_dir === 'ASC';
       base_params.ScanIndexForward = scan_forward;
     }
@@ -1329,8 +1362,12 @@ export default class Table<T = any> {
     if (key_route) {
       const pk_db_name = schema.columns[schema.primary_key]?.name || schema.primary_key;
       const keys = (query_values ?? [query_value]).map(value => marshall({ [pk_db_name]: value }));
+      // La proyección lleva solo sus nombres (DynamoDB rechaza los que no usa) y siempre la clave,
+      // que el filtro posterior y la carga de relaciones necesitan
+      const projected: Record<string, string> = Object.fromEntries(Object.entries(attr_names).filter(([k]) => k.startsWith('#p')));
+      if (!Object.values(projected).includes(pk_db_name)) projected['#k'] = pk_db_name;
       const projection = opts.attributes?.length && Object.keys(filters).length === 1
-        ? { ProjectionExpression: base_params.ProjectionExpression, ExpressionAttributeNames: attr_names }
+        ? { ProjectionExpression: Object.keys(projected).join(', '), ExpressionAttributeNames: projected }
         : {};
 
       if (keys.length === 1) {

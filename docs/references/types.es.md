@@ -297,6 +297,10 @@ type QueryOperator =
   | "$in"   // En array (alias)
   | "include"  // Contiene
   | "$include" // Contiene (alias)
+  | "between"     // Entre dos límites inclusivos: [desde, hasta]
+  | "$between"    // Entre (alias)
+  | "begins_with" // Empieza por el prefijo
+  | "$beginsWith" // Empieza por (alias)
 ```
 
 **Uso:**

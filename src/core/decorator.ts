@@ -27,6 +27,7 @@ export interface Schema {
     store: {
       index?: boolean;
       indexSort?: boolean;
+      rangeKey?: string;
       primaryKey?: boolean;
       softDelete?: boolean;
       createdAt?: boolean;
